@@ -329,8 +329,9 @@ FillFromCoarser (MF& fine, const MF& crse, const amrex::IntVect& ratio)
 // Blends a coupled field the coupler sent for a finer level into what that level took from
 // the level below. in and in_valid are the level's remapped values and coverage flag,
 // cover the fraction of each cell the remap covered, all on any 2D layout of the level.
-// Where the level below had a coupled value, a cell keeps 1 - cover of it and takes cover
-// of its own; where it had none, a covered cell takes its own value and becomes covered.
+// Only cells whose own remap is valid change. Where the level below had a coupled value
+// such a cell keeps 1 - cover of it and takes cover of its own; where it had none, the
+// cell takes its own value and becomes covered.
 // fields are one or more components blended together under one flag.
 void
 BlendFinerOceanFields (const amrex::Vector<amrex::MultiFab*>& fields, amrex::iMultiFab& valid,
@@ -362,12 +363,13 @@ BlendFinerOceanFields (const amrex::Vector<amrex::MultiFab*>& fields, amrex::iMu
         const Array4<Real> f0 = f[0], f1 = (n > 1) ? f[1] : f[0], f2 = (n > 2) ? f[2] : f[0];
         ParallelFor(bx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
         {
+            if (rv(i,j,k) == 0) { return; }
             const Real frac = amrex::min(Real(1.0), amrex::max(Real(0.0), c(i,j,k)));
             if (v(i,j,k) != 0) {
                 f0(i,j,k) = frac * r(i,j,k,0) + (Real(1.0) - frac) * f0(i,j,k);
                 if (n > 1) { f1(i,j,k) = frac * r(i,j,k,1) + (Real(1.0) - frac) * f1(i,j,k); }
                 if (n > 2) { f2(i,j,k) = frac * r(i,j,k,2) + (Real(1.0) - frac) * f2(i,j,k); }
-            } else if (rv(i,j,k) != 0) {
+            } else {
                 f0(i,j,k) = r(i,j,k,0);
                 if (n > 1) { f1(i,j,k) = r(i,j,k,1); }
                 if (n > 2) { f2(i,j,k) = r(i,j,k,2); }
