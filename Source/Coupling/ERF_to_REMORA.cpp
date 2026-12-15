@@ -326,15 +326,17 @@ FillFromCoarser (MF& fine, const MF& crse, const amrex::IntVect& ratio)
     }
 }
 
-// Blends a coupled field the coupler sent for a finer level into what that level took from
-// the level below. in and in_valid are the level's remapped values and coverage flag,
-// cover the fraction of each cell the remap covered, all on any 2D layout of the level.
-// Only cells whose own remap is valid change. Where the level below had a coupled value
-// such a cell keeps 1 - cover of it and takes cover of its own; where it had none, the
-// cell takes its own value and becomes covered.
-// fields are one or more components blended together under one flag.
+// Puts a level's own remapped ocean values over the ones it took from the level below.
+// A cell the remap fully covers is simply replaced. A cell at the edge of the ocean's
+// refined patch is only partly covered, so it takes the area-weighted average
+//     cover * remapped + (1 - cover) * from below.
+// If the level below had no ocean value there, the cell takes the remapped value whole and
+// becomes valid. Cells with no valid remapped value (in_valid = 0) are unchanged.
+//
+// fields are the components sharing the flag valid; in, in_valid and cover are on any 2D
+// layout of the level.
 void
-BlendFinerOceanFields (const amrex::Vector<amrex::MultiFab*>& fields, amrex::iMultiFab& valid,
+ApplyFinerOceanFields (const amrex::Vector<amrex::MultiFab*>& fields, amrex::iMultiFab& valid,
                        const amrex::Vector<const amrex::MultiFab*>& in,
                        const amrex::iMultiFab& in_valid, const amrex::MultiFab& cover)
 {
@@ -393,7 +395,7 @@ ERF::CoupledFieldsOnLevel (int lev)
 
 // Each finer level takes the current, its coverage and the grid orientation of the level-0
 // cell it lies in, so it turns that current onto its axes as level 0 does. Where finer
-// gives the level its own current, that is blended in (BlendFinerOceanFields) before the
+// gives the level its own current, that goes over it (ApplyFinerOceanFields) before the
 // next level takes it. Levels below lev_min keep what they were last given. Nothing to do
 // before the first exchange.
 void
@@ -423,7 +425,7 @@ ERF::FillCoupledCurrentOnFinerLevels (int lev_min, const FinerOceanState* finer)
         FillFromCoarser(DefineOnSurfaceLayout(f.current_north, ba2d[lev], dmap[lev]), *north, rr);
         FillFromCoarser(DefineOnSurfaceLayout(f.current_valid, ba2d[lev], dmap[lev]), *valid, rr);
         if (finer != nullptr && finer->has_current(lev)) {
-            BlendFinerOceanFields({f.current_east.get(), f.current_north.get()}, *f.current_valid,
+            ApplyFinerOceanFields({f.current_east.get(), f.current_north.get()}, *f.current_valid,
                                   {finer->east[lev], finer->north[lev]}, *finer->valid[lev],
                                   *finer->cover[lev]);
         }
@@ -443,8 +445,8 @@ ERF::FillCoupledCurrentOnFinerLevels (int lev_min, const FinerOceanState* finer)
     }
 }
 
-// Each finer level takes the SST and coverage of the level-0 cell it lies in, and blends in
-// its own SST where finer gives one (BlendFinerOceanFields). Levels below lev_min keep what
+// Each finer level takes the SST and coverage of the level-0 cell it lies in, then its own
+// SST where finer gives one (ApplyFinerOceanFields). Levels below lev_min keep what
 // they were last given. Nothing to do before the first exchange.
 void
 ERF::FillCoupledSSTOnFinerLevels (int lev_min, const FinerOceanState* finer)
@@ -465,7 +467,7 @@ ERF::FillCoupledSSTOnFinerLevels (int lev_min, const FinerOceanState* finer)
         FillFromCoarser(DefineOnSurfaceLayout(f.sst, ba2d[lev], dmap[lev]), *sst, rr);
         FillFromCoarser(DefineOnSurfaceLayout(f.sst_valid, ba2d[lev], dmap[lev]), *valid, rr);
         if (finer != nullptr && finer->has_sst(lev)) {
-            BlendFinerOceanFields({f.sst.get()}, *f.sst_valid, {finer->sst[lev]},
+            ApplyFinerOceanFields({f.sst.get()}, *f.sst_valid, {finer->sst[lev]},
                                   *finer->valid[lev], *finer->cover[lev]);
         }
         surface_layer->update_coupled_sst_ptr(lev, f.sst.get(), f.sst_valid.get());

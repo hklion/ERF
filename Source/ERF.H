@@ -327,8 +327,9 @@ public:
     // covered", not "every cell is covered" -- a driver that has coverage
     // information must pass it.
     //
-    // finer carries the coupler's own values for the levels above 0, which those levels
-    // blend into what they take from the level below; without it they take that alone.
+    // finer carries the coupler's own values for the levels above 0. They replace what those
+    // levels take from the level below, or are averaged with it by area in cells they only
+    // partly cover. Without finer, the levels take the level below's values alone.
     void ApplyOceanSurfaceState (const amrex::Vector<amrex::MultiFab*>& state,
                                  double time,
                                  const amrex::iMultiFab* erf_coverage = nullptr,
