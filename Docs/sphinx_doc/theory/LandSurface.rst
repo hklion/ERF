@@ -154,6 +154,16 @@ in the **namelist.erf** file, may be set larger than the ERF timestep to allow s
 in time. For example, if an 4s timestep is utilized for ERF and a 40s timestep is utilized for
 Noah-MP, then Noah-MP will be updated every 10 steps.
 
+Between Noah-MP calls the surface stress follows the wind. ERF keeps the drag coefficient of the
+last call, :math:`C_d = |\boldsymbol{\tau}| / (\rho \max(|\mathbf{U}|, 1\,\mathrm{m/s})\,|\mathbf{U}|)`,
+and applies it to the lowest-cell wind at every ERF step, so the drag can only slow the wind,
+however long ``NOAH_TIMESTEP`` is, as long as the ERF timestep is short compared with
+:math:`h / (C_d |\mathbf{U}|)`, where :math:`h` is the height of the lowest cell. (A stress held
+fixed would push the wind through zero and could reverse it with growing strength.) Where the air
+was calm at the last call there is no coefficient, and the stress keeps its value from that call.
+The sensible and latent heat fluxes are held fixed between calls, so ``NOAH_TIMESTEP`` should
+still be short compared with the time over which the near-surface temperature and humidity change.
+
 The reverse is not allowed. Noah-MP advances at most one ``NOAH_TIMESTEP`` per ERF step, so an
 ERF timestep longer than ``NOAH_TIMESTEP`` would leave the land surface falling further behind the
 atmosphere every step. ERF stops with a message if the ERF timestep exceeds it.

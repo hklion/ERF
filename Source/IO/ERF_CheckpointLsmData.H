@@ -13,14 +13,16 @@
  * index (the soil fields) by two and make an older checkpoint restart with the
  * wrong fields. They are therefore stored under their own names and left out of
  * the numbering, so every other field keeps the index it always had. A restart
- * from a checkpoint that predates them keeps their initial values.
+ * from a checkpoint that predates them keeps their initial values. The same goes
+ * for noahmp_drag_coefficient, added after them.
  */
 namespace erf_checkpoint_lsm_data {
 
 inline bool
 is_separately_named (const std::vector<std::string>& names, const std::size_t ivar)
 {
-    return ivar < names.size() && (names[ivar] == "snow" || names[ivar] == "snowh");
+    return ivar < names.size() && (names[ivar] == "snow" || names[ivar] == "snowh" ||
+                                   names[ivar] == "noahmp_drag_coefficient");
 }
 
 // The part of the file name after the level directory, for lsm_data[ivar].

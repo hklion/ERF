@@ -57,21 +57,22 @@ TEST(NoahMPSnowFields, OutputMirrorMatchesTheEnum)
     EXPECT_EQ(static_cast<int>(output_comp_names().size()), NoahmpOutputComp::NumComps);
 }
 
-TEST(NoahMPSnowFields, LsmDataEndsWithSnowThenSnowh)
+TEST(NoahMPSnowFields, LsmDataEndsWithSnowSnowhAndDragCoefficient)
 {
     const auto names = lsm_data_names();
-    ASSERT_GE(names.size(), 2u);
+    ASSERT_GE(names.size(), 3u);
     // Appended at the end, per the registry's "do not reorder" rule.
-    EXPECT_EQ(names[names.size() - 2], "snow");
-    EXPECT_EQ(names[names.size() - 1], "snowh");
+    EXPECT_EQ(names[names.size() - 3], "snow");
+    EXPECT_EQ(names[names.size() - 2], "snowh");
+    EXPECT_EQ(names[names.size() - 1], "noahmp_drag_coefficient");
     EXPECT_EQ(static_cast<int>(names.size()), LsmData_NOAHMP::NumVars);
 }
 
 TEST(NoahMPSnowFields, LsmDataCountIsTheNewCheckpointLayout)
 {
-    // 27 before SNOW/SNOWH were registered. A checkpoint written with 27 fields will not
-    // restart with 29: the soil LsmData<i> indices move up by two.
-    EXPECT_EQ(LsmData_NOAHMP::NumVars, 29);
+    // 27 before SNOW/SNOWH, 29 before the drag coefficient. The added fields are stored under
+    // their own names, so older checkpoints restart (ERF_GTestNoahMPCheckpointLayout.cpp).
+    EXPECT_EQ(LsmData_NOAHMP::NumVars, 30);
 }
 
 TEST(NoahMPSnowFields, OutputRowsReadTheNoahmpIoSnowMembers)

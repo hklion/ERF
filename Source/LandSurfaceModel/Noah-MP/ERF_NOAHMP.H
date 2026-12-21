@@ -327,6 +327,12 @@ public:
                   const amrex::Box& gbx,
                   amrex::MultiFab& cons_in);
 
+    // On an ERF step without a land call: the stress of the last call's drag coefficient on
+    // the current wind (ERF_NOAHMP_HeldStress.H). The heat and moisture fluxes stay held.
+    void
+    update_held_stress (const amrex::MultiFab& xvel_in,
+                        const amrex::MultiFab& yvel_in);
+
     // --- Precip bookkeeping (ERF_NOAHMP_Precip.cpp) --------------------------
 
     // Collect the typed precip accumulator views for this Advance.
