@@ -1225,6 +1225,16 @@ unstable/neutral PBL (:math:`z \le h`) follow WRF's ``module_bl_ysu.F`` (Hong et
    \gamma_v = \frac{\mathrm{brint}\,v_1}{h}, \qquad
    \gamma_{q_k} = \gamma_C = 0.
 
+Here :math:`(u_1, v_1)` is the wind at the center of the lowest cell and
+
+.. math::
+
+   \mathrm{brint} = -15.9\, \frac{u_*^2}{\max(U_{10}, |(u_1, v_1)|)} \frac{w_{*b}^3}{w_{s0}^4} .
+
+WRF divides by the lowest-level wind speed, so that :math:`(u_1, v_1)` only sets the direction of the momentum terms.
+ERF divides by the 10 m wind speed :math:`U_{10}` of the surface layer, but by no less than the lowest-level speed;
+otherwise the terms would have no bound where the 10 m wind vanishes and the lowest-level wind does not.
+
 Note that the moisture scale ``HGAMQ`` enters the virtual temperature excess :math:`\theta_T` (`VPERT`) used to
 diagnose :math:`h` (scaled by ``erf.enable_ysu_sat_limiter`` near saturation when enabled), whereas the vertical
 moisture diffusion equation carries no :math:`-\gamma_q` countergradient flux in YSU (matching WRF

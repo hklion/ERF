@@ -214,6 +214,9 @@ target_sources(${erf_exe_name}
     # cell, give a column with no crossing the top of the scan, and give a surface cell already
     # above Ribcr the floor without dividing 0 by 0 (erf-model/ERF#4458).
     ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLRibCrossing.cpp
+    # Motivation: the YSU momentum countergradient terms must stay bounded where the reference wind
+    # vanishes and the lowest-level wind does not; they moved a calm column to 43 m/s in one step.
+    ${CMAKE_CURRENT_SOURCE_DIR}/Diffusion/ERF_GTestPBLMomCountergradient.cpp
     # Motivation: the native MYNN-EDMF column driver must reproduce WRF v4.6.1
     # mynn_bl_driver (fixtures from the double-precision Fortran), on the device as well.
     ${CMAKE_CURRENT_SOURCE_DIR}/MYNNEDMF/ERF_GTestMYNNEDMFColumn.cpp

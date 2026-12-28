@@ -8,6 +8,7 @@
 #include "ERF_TurbStruct.H"
 #include "ERF_PBLModels.H"
 #include "ERF_PBLRibCrossing.H"
+#include "ERF_PBLMomCountergradient.H"
 #include "ERF_PBLScaleAwareBlending.H"
 #include "ERF_LengthScaleCellSize.H"
 #include "ERF_TileNoZ.H"
@@ -1004,15 +1005,12 @@ ComputeDiffusivityYSU (const MultiFab& xvel,
                                wscale   = wstar_arr(i, j, 0);   // column-average wscale
                     const Real wstar3   = wstar3_arr(i, j, 0);  // convective velocity scale cubed
 
-                    const Real wscale4 = amrex::max(wscale * wscale * wscale * wscale,
-                                                    amrex::Real(1.0e-10));
-                    const Real brint = amrex::Real(-15.9) * ustar * ustar
-                                      / amrex::max(wspd_sfc, amrex::Real(1.0e-4))
-                                      * wstar3 / wscale4;
-
                     // ux(i,1) and vx(i,1) in WRF = cell-center velocity at lowest level (ksrf in ERF)
                     const Real u_klo = myhalf * (uvel(i, j, ksrf) + uvel(i+1, j, ksrf));
                     const Real v_klo = myhalf * (vvel(i, j, ksrf) + vvel(i, j+1, ksrf));
+                    // The speed divided by is at least that of (u_klo, v_klo)
+                    const Real brint = ysu_mom_countergradient_factor(ustar, wspd_sfc, u_klo, v_klo,
+                                                                      wstar3, wscale);
                     hgamu_arr(i, j, 0) = brint * u_klo / pblh;   // 1/s
                     hgamv_arr(i, j, 0) = brint * v_klo / pblh;   // 1/s
                 }

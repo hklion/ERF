@@ -574,7 +574,39 @@ public:
     }
 
     /**
+     * Value at the center of cell (i,j,k) of a field that trilinear_interp_T reads: the
+     * mean of the two faces for a face-centered field, the value itself otherwise.
+     *
+     * The high face of an outermost ghost cell may not be held; its low face is then
+     * used alone.
+     *
+     * @param[in] arr      Field
+     * @param[in] i        Cell index in x
+     * @param[in] j        Cell index in y
+     * @param[in] k        Cell index in z
+     * @param[in] n        Component
+     * @param[in] face_dir Direction the field is face-centered in (0: U, 1: V), or -1
+     */
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    static amrex::Real value_at_cell_center (amrex::Array4<amrex::Real const> const& arr,
+                                             const int i, const int j, const int k, const int n,
+                                             const int face_dir)
+    {
+        if (face_dir == 0) {
+            return myhalf * (arr(i,j,k,n) + arr(amrex::min(i+1, amrex::ubound(arr).x),j,k,n));
+        } else if (face_dir == 1) {
+            return myhalf * (arr(i,j,k,n) + arr(i,amrex::min(j+1, amrex::ubound(arr).y),k,n));
+        }
+        return arr(i,j,k,n);
+    }
+
+    /**
      * Function to compute trilinear interpolation with terrain.
+     *
+     * By default the array is read as cell centered. For U or V that is right only when the
+     * result is stored on their own faces: the index and the position are then both half a
+     * cell off, and the two cancel. For U or V at the position itself, as in the wind speed
+     * of a cell, give face_dir; without it the low face alone is returned at a cell center.
      *
      * @param[in] xp X-position
      * @param[in] yp Y-position
@@ -585,6 +617,8 @@ public:
      * @param[in] plo Problem lower bounds
      * @param[in] dxi Inverse cell size array
      * @param[in] interp_comp Number of components to interpolate
+     * @param[in] face_dir Direction interp_array is face-centered in (0: U, 1: V), or -1 to
+     *                     read it as cell centered
      */
     AMREX_GPU_HOST_DEVICE AMREX_INLINE
     static void trilinear_interp_T (const amrex::Real& xp,
@@ -595,7 +629,8 @@ public:
                                     amrex::Array4<amrex::Real const> const& z_arr,
                                     const amrex::GpuArray<amrex::Real, AMREX_SPACEDIM>& plo,
                                     const amrex::GpuArray<amrex::Real, AMREX_SPACEDIM>& dxi,
-                                    const int interp_comp)
+                                    const int interp_comp,
+                                    const int face_dir = -1)
     {
         amrex::Real ireal, jreal, zval;
         const bool found = find_interp_height_T(xp, yp, zp, z_arr, plo, dxi, ireal, jreal, zval);
@@ -621,14 +656,14 @@ public:
         const amrex::RealVect sx_lo = one - sx_hi;
 
         for (int n = 0; n < interp_comp; n++) {
-            interp_vals[n] = sx_lo[0]*sx_lo[1]*sx_lo[2]*interp_array(i-1, j-1, k-1,n) +
-                             sx_lo[0]*sx_lo[1]*sx_hi[2]*interp_array(i-1, j-1, k  ,n) +
-                             sx_lo[0]*sx_hi[1]*sx_lo[2]*interp_array(i-1, j  , k-1,n) +
-                             sx_lo[0]*sx_hi[1]*sx_hi[2]*interp_array(i-1, j  , k  ,n) +
-                             sx_hi[0]*sx_lo[1]*sx_lo[2]*interp_array(i  , j-1, k-1,n) +
-                             sx_hi[0]*sx_lo[1]*sx_hi[2]*interp_array(i  , j-1, k  ,n) +
-                             sx_hi[0]*sx_hi[1]*sx_lo[2]*interp_array(i  , j  , k-1,n) +
-                             sx_hi[0]*sx_hi[1]*sx_hi[2]*interp_array(i  , j  , k  ,n);
+            interp_vals[n] = sx_lo[0]*sx_lo[1]*sx_lo[2]*value_at_cell_center(interp_array, i-1, j-1, k-1, n, face_dir) +
+                             sx_lo[0]*sx_lo[1]*sx_hi[2]*value_at_cell_center(interp_array, i-1, j-1, k  , n, face_dir) +
+                             sx_lo[0]*sx_hi[1]*sx_lo[2]*value_at_cell_center(interp_array, i-1, j  , k-1, n, face_dir) +
+                             sx_lo[0]*sx_hi[1]*sx_hi[2]*value_at_cell_center(interp_array, i-1, j  , k  , n, face_dir) +
+                             sx_hi[0]*sx_lo[1]*sx_lo[2]*value_at_cell_center(interp_array, i  , j-1, k-1, n, face_dir) +
+                             sx_hi[0]*sx_lo[1]*sx_hi[2]*value_at_cell_center(interp_array, i  , j-1, k  , n, face_dir) +
+                             sx_hi[0]*sx_hi[1]*sx_lo[2]*value_at_cell_center(interp_array, i  , j  , k-1, n, face_dir) +
+                             sx_hi[0]*sx_hi[1]*sx_hi[2]*value_at_cell_center(interp_array, i  , j  , k  , n, face_dir);
         }
     }
 

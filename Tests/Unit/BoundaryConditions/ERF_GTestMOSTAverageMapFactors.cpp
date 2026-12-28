@@ -492,3 +492,136 @@ TEST(MOSTAverageInterpStencil, PointsPastTheGhostCellsAreClamped)
             << "ng_vel = " << ng_vel;
     }
 }
+
+namespace {
+
+// Horizontal winds u = g (x - x0) and v = g (y - y0): linear, so the interpolation is
+// exact, and different on the two faces of a cell
+constexpr Real wind_g  = Real(0.1);    // [1/s]; 1 m/s between the faces of a cell
+constexpr Real wind_x0 = Real(75.0);
+constexpr Real wind_y0 = Real(92.0);
+
+void
+set_linear_wind (MultiFab& vel, const int dir)
+{
+    const Real x0 = (dir == 0) ? wind_x0 : wind_y0;
+    for (MFIter mfi(vel); mfi.isValid(); ++mfi) {
+        const auto arr = vel.array(mfi);
+        ParallelFor(mfi.fabbox(), [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            const int idx = (dir == 0) ? i : j;
+            arr(i,j,k) = wind_g * (static_cast<Real>(idx) * delta - x0);
+        });
+    }
+    Gpu::streamSynchronize();
+}
+
+// Largest |average - wind speed at the reference point| over the valid cells, for reference
+// points displaced by (dx_ref, dy_ref) from the cell centers
+Real
+max_speed_error (const MultiFab& speed, const Real dx_ref, const Real dy_ref)
+{
+    ReduceOps<ReduceOpMax> reduce_op;
+    ReduceData<Real> reduce_data(reduce_op);
+    for (MFIter mfi(speed); mfi.isValid(); ++mfi) {
+        const auto arr = speed.const_array(mfi);
+        reduce_op.eval(mfi.validbox(), reduce_data,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<Real>
+            {
+                const Real u = wind_g * ((static_cast<Real>(i) + myhalf) * delta + dx_ref - wind_x0);
+                const Real v = wind_g * ((static_cast<Real>(j) + myhalf) * delta + dy_ref - wind_y0);
+                return {std::abs(arr(i,j,k) - std::sqrt(u*u + v*v))};
+            });
+    }
+    return get<0>(reduce_data.value(reduce_op));
+}
+
+// Largest |average - component of the wind at its reference point| over the valid faces
+Real
+max_component_error (const MultiFab& avg, const int dir, const Real d_ref)
+{
+    const Real x0 = (dir == 0) ? wind_x0 : wind_y0;
+    ReduceOps<ReduceOpMax> reduce_op;
+    ReduceData<Real> reduce_data(reduce_op);
+    for (MFIter mfi(avg); mfi.isValid(); ++mfi) {
+        const auto arr = avg.const_array(mfi);
+        reduce_op.eval(mfi.validbox(), reduce_data,
+            [=] AMREX_GPU_DEVICE (int i, int j, int k) -> GpuTuple<Real>
+            {
+                const int idx = (dir == 0) ? i : j;
+                return {std::abs(arr(i,j,k)
+                                 - wind_g * (static_cast<Real>(idx) * delta + d_ref - x0))};
+            });
+    }
+    return get<0>(reduce_data.value(reduce_op));
+}
+
+} // namespace
+
+// Motivation: the interpolated wind speed read U and V as if they were cell centered, so at a
+// cell center it was the speed on the low faces alone. In a calm column with those faces near
+// rest it nearly vanished, and the YSU momentum countergradient, which divides by it, moved the
+// column to 43 m/s in one step. The speed must be that of the wind at the reference point,
+// with and without displacement along the terrain normal.
+TEST(MOSTAverageInterpWind, LocalSpeedIsThatOfTheWindAtTheReferencePoint)
+{
+    for (const int norm_vec : {0, 1}) {
+        const std::string prefix = "unit_most_interp_wind_local_" + std::to_string(norm_vec);
+        ScopedMapFacMOSTParams params(prefix.c_str());
+        params.add("most.average_policy", 1);
+        params.add("most.use_normal_vector", norm_vec);
+        params.add("most.use_interpolation", 1);
+        params.add("most.zref", dz);
+
+        MapFacLevel level(delta, Real(-1.0));
+        set_linear_wind(level.xvel, 0);
+        set_linear_wind(level.yvel, 1);
+        MOSTAverageProbe averages(zlo, Vector<Geometry>{level.geom}, true, prefix,
+                                  MeshType::ConstantDz, TerrainType::StaticFittedMesh,
+                                  Vector<Vector<Real>>{});
+        level.make(averages);
+        averages.compute_averages(0);
+
+        const auto d = normal_displacement(dz);
+        const Real dx_ref = (norm_vec == 1) ? d[0] : zero;
+        const Real dy_ref = (norm_vec == 1) ? d[1] : zero;
+        const Real tol = tolerance(Real(ncell));
+        EXPECT_LE(max_speed_error(*averages.get_average(0, 6), dx_ref, dy_ref), tol)
+            << "use_normal_vector = " << norm_vec;
+        // The components, stored on their own faces, were right and must stay so
+        EXPECT_LE(max_component_error(*averages.get_average(0, 0), 0, dx_ref), tol)
+            << "use_normal_vector = " << norm_vec;
+        EXPECT_LE(max_component_error(*averages.get_average(0, 1), 1, dy_ref), tol)
+            << "use_normal_vector = " << norm_vec;
+    }
+}
+
+// Motivation: the plane average of the interpolated speed had the same offset
+TEST(MOSTAverageInterpWind, PlaneSpeedIsTheMeanOverTheCellCenters)
+{
+    const char* prefix = "unit_most_interp_wind_plane";
+    ScopedMapFacMOSTParams params(prefix);
+    params.add("most.use_interpolation", 1);
+    params.add("most.zref", dz);
+
+    MapFacLevel level(delta, Real(-1.0));
+    set_linear_wind(level.xvel, 0);
+    set_linear_wind(level.yvel, 1);
+    MOSTAverageProbe averages(zlo, Vector<Geometry>{level.geom}, true, prefix,
+                              MeshType::ConstantDz, TerrainType::StaticFittedMesh,
+                              Vector<Vector<Real>>{});
+    level.make(averages);
+    averages.compute_averages(0);
+
+    Real expected = zero;
+    for (int j = 0; j < ncell; ++j) {
+        for (int i = 0; i < ncell; ++i) {
+            const Real u = wind_g * ((static_cast<Real>(i) + myhalf) * delta - wind_x0);
+            const Real v = wind_g * ((static_cast<Real>(j) + myhalf) * delta - wind_y0);
+            expected += std::sqrt(u*u + v*v) / static_cast<Real>(ncell*ncell);
+        }
+    }
+    const Real tol = tolerance(Real(ncell));
+    EXPECT_NEAR(averages.get_average(0, 6)->min(0), expected, tol);
+    EXPECT_NEAR(averages.get_average(0, 6)->max(0), expected, tol);
+}
