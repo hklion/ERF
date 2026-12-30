@@ -24,7 +24,9 @@
     X(noahmp_water_vapor_mixing_ratio_2m_bare)                                \
     X(noahmp_vegetation_fraction)                                             \
     /* snowpack: SNOW [mm water equiv. = kg m-2], SNOWH [m] (WRF names) */   \
-    X(snow) X(snowh)
+    X(snow) X(snowh)                                                          \
+    /* drag coefficient of the last land call, applied between calls */       \
+    X(noahmp_drag_coefficient)
 
 // Forcing ERF -> Noah-MP, mechanical 1:1 copies: X( ERF comp, NoahmpIO member ).
 // 3D members use the k/j transpose MEMBER(i,1,j); 2D use MEMBER(i,j).

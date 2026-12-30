@@ -1,6 +1,6 @@
-// A checkpoint written before Noah-MP's snow and snowh fields existed must still
-// restart: every other LSM field keeps the file it was written to, and only the two
-// new fields may be absent.
+// A checkpoint written before Noah-MP's snow, snowh and noahmp_drag_coefficient fields
+// existed must still restart: every other LSM field keeps the file it was written to, and
+// only those new fields may be absent.
 #include <algorithm>
 #include <set>
 #include <string>
@@ -16,7 +16,10 @@ namespace
 
 #define CKPT_TEST_NAME(comp) std::string(#comp),
 
-bool is_snow (const std::string& name) { return name == "snow" || name == "snowh"; }
+bool is_new_field (const std::string& name)
+{
+    return name == "snow" || name == "snowh" || name == "noahmp_drag_coefficient";
+}
 
 // The registry as it is now, then three soil profiles appended at run time.
 std::vector<std::string> lsm_data_names ()
@@ -30,27 +33,27 @@ std::vector<std::string> lsm_data_names ()
     return names;
 }
 
-// The registry before snow and snowh: the same list without those two rows.
+// The registry before the new fields: the same list without those rows.
 std::vector<std::string> legacy_names ()
 {
     std::vector<std::string> names;
     for (const auto& name : lsm_data_names()) {
-        if (!is_snow(name)) { names.push_back(name); }
+        if (!is_new_field(name)) { names.push_back(name); }
     }
     return names;
 }
 
 } // namespace
 
-// Motivation: soil fields sit after the registry, so inserting two rows moved
-// their index. Each non-snow field must keep the index it had before.
+// Motivation: soil fields sit after the registry, so adding rows moved
+// their index. Every other field must keep the index it had before.
 TEST(NoahMPCheckpointLayout, EveryFieldKeepsItsLegacyFileIndex)
 {
     const auto names = lsm_data_names();
     const auto legacy = legacy_names();
-    ASSERT_EQ(names.size(), legacy.size() + 2);
+    ASSERT_EQ(names.size(), legacy.size() + 3);
     for (std::size_t i = 0; i < names.size(); ++i) {
-        if (is_snow(names[i])) { continue; }
+        if (is_new_field(names[i])) { continue; }
         const auto legacy_index = std::find(legacy.begin(), legacy.end(), names[i]) - legacy.begin();
         EXPECT_EQ(erf_checkpoint_lsm_data::file_stem(names, i),
                   "LsmData" + std::to_string(legacy_index)) << names[i];
@@ -58,7 +61,7 @@ TEST(NoahMPCheckpointLayout, EveryFieldKeepsItsLegacyFileIndex)
 }
 
 // Motivation: a restart from a checkpoint written before the fields existed
-// must find every file it asks for, except the two new ones.
+// must find every file it asks for, except the new ones.
 TEST(NoahMPCheckpointLayout, OlderCheckpointHasEveryRequiredFile)
 {
     const auto names = lsm_data_names();
@@ -69,7 +72,7 @@ TEST(NoahMPCheckpointLayout, OlderCheckpointHasEveryRequiredFile)
     for (std::size_t i = 0; i < names.size(); ++i) {
         const std::string stem = erf_checkpoint_lsm_data::file_stem(names, i);
         if (erf_checkpoint_lsm_data::may_be_absent(names, i)) {
-            EXPECT_TRUE(is_snow(names[i]));
+            EXPECT_TRUE(is_new_field(names[i]));
             EXPECT_EQ(older_checkpoint.count(stem), 0u) << names[i];
         } else {
             EXPECT_EQ(older_checkpoint.count(stem), 1u) << names[i];

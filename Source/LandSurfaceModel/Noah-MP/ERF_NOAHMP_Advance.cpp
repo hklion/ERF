@@ -13,6 +13,7 @@
 #include "ERF_NOAHMP.H"
 #include "ERF_Constants.H"
 #include "ERF_EOS.H"
+#include "ERF_NOAHMP_HeldStress.H"
 #include "ERF_NOAHMP_LevelDriver.H"
 #include "ERF_NOAHMP_ResultPolicy.H"
 #include "ERF_TypedInterp.H"
@@ -344,8 +345,10 @@ NOAHMP::read_results (const MFIter& mfi,
     Array4<Real> t_flux_arr    = lsm_fab_flux[LsmFlux_NOAHMP::t_flux]->array(mfi);
     Array4<Real> tau13_arr     = lsm_fab_flux[LsmFlux_NOAHMP::tau13]->array(mfi);
     Array4<Real> tau23_arr     = lsm_fab_flux[LsmFlux_NOAHMP::tau23]->array(mfi);
+    Array4<Real> drag_arr      = lsm_fab_data[LsmData_NOAHMP::noahmp_drag_coefficient]->array(mfi);
 
     Array4<Real> noah_output_arr = blk.output;
+    Array4<Real> noah_input_arr  = blk.input;
 
     // (5) Copy NoahmpIO results into the pinned output buffer; banded albedos and
     // the soil profile are read explicitly. SMSTAV/SMSTOT are emitted lsm_undefined.
@@ -395,6 +398,11 @@ NOAHMP::read_results (const MFIter& mfi,
         q_flux_arr(i,j,k) = fluxes.mixing_ratio;
         tau13_arr(i,j,k)  = fluxes.tau_ew;
         tau23_arr(i,j,k)  = fluxes.tau_ns;
+        // From the wind Noah-MP saw; update_held_stress applies it until the next call.
+        drag_arr(i,j,0)   = noahmp_held_stress::drag_coefficient(
+            fluxes.tau_ew, fluxes.tau_ns,
+            noah_input_arr(ii,jj,0,NoahmpInputComp::u_phy),
+            noah_input_arr(ii,jj,0,NoahmpInputComp::v_phy));
 
         // Processed cells retain field-specific validity checks. Unprocessed
         // cells invalidate the complete provider result set.
@@ -427,6 +435,52 @@ NOAHMP::read_results (const MFIter& mfi,
     });
     // The scatter kernel reads soil_arr_d; sync before it is destroyed.
     Gpu::streamSynchronize();
+}
+
+// ---------------------------------------------------------------------------
+//  The stress on an ERF step without a land call
+// ---------------------------------------------------------------------------
+void
+NOAHMP::update_held_stress (const MultiFab& xvel_in,
+                            const MultiFab& yvel_in)
+{
+    const int klo = m_geom.Domain().smallEnd(2);
+
+    MultiFab& tau13 = *lsm_fab_flux[LsmFlux_NOAHMP::tau13];
+    MultiFab& tau23 = *lsm_fab_flux[LsmFlux_NOAHMP::tau23];
+    const MultiFab& drag = *lsm_fab_data[LsmData_NOAHMP::noahmp_drag_coefficient];
+
+    for (MFIter mfi(tau13); mfi.isValid(); ++mfi) {
+        const Box  bx = mfi.validbox();
+        const Box gbx = amrex::grow(bx, IntVect(1,1,0));
+
+        const int i_lo = bx.smallEnd(0); const int i_hi = bx.bigEnd(0);
+        const int j_lo = bx.smallEnd(1); const int j_hi = bx.bigEnd(1);
+
+        const Array4<const Real> u_arr    = xvel_in.const_array(mfi);
+        const Array4<const Real> v_arr    = yvel_in.const_array(mfi);
+        const Array4<const Real> drag_arr = drag.const_array(mfi);
+        const Array4<Real> tau13_arr = tau13.array(mfi);
+        const Array4<Real> tau23_arr = tau23.array(mfi);
+
+        // As in read_results, ghost cells take the nearest valid cell's stress and
+        // FillBoundary then overwrites those that have a neighbor. The wind is averaged to
+        // the cell center as in stage_forcing.
+        ParallelFor(gbx, [=] AMREX_GPU_DEVICE (int i, int j, int k) noexcept
+        {
+            const int ii = amrex::min(amrex::max(i,i_lo),i_hi);
+            const int jj = amrex::min(amrex::max(j,j_lo),j_hi);
+            const Real u = myhalf*(u_arr(ii,jj,klo)+u_arr(ii+1,jj  ,klo));
+            const Real v = myhalf*(v_arr(ii,jj,klo)+v_arr(ii  ,jj+1,klo));
+            const auto tau = noahmp_held_stress::stress_on_wind(
+                drag_arr(ii,jj,k), u, v, {tau13_arr(i,j,k), tau23_arr(i,j,k)});
+            tau13_arr(i,j,k) = tau.tau_ew;
+            tau23_arr(i,j,k) = tau.tau_ns;
+        });
+    }
+
+    tau13.FillBoundary(m_geom.periodicity());
+    tau23.FillBoundary(m_geom.periodicity());
 }
 
 // ---------------------------------------------------------------------------
@@ -464,6 +518,7 @@ NOAHMP::Advance_With_State (const int& lev,
             m_interp_nstep   = nstep;
         } else {
             m_updated = false;
+            update_held_stress(xvel_in, yvel_in);
         }
     } else {
         // time_to_fire lets Noah-MP advance one NOAH_TIMESTEP per call and fires at most
@@ -479,7 +534,10 @@ NOAHMP::Advance_With_State (const int& lev,
             "ERF timestep.");
 
         // Gate on the subcycling schedule (identical on every rank).
-        if (!time_to_fire(elapsed_time)) { return; }
+        if (!time_to_fire(elapsed_time)) {
+            update_held_stress(xvel_in, yvel_in);
+            return;
+        }
 
         Box domain = m_geom.Domain();
 
